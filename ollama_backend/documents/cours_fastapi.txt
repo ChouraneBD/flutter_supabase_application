@@ -1,0 +1,13 @@
+Flutter est utilisé pour développer l'interface utilisateur de notre application.
+
+FastAPI permet de créer des API REST avec Python.
+
+Ollama permet d'exécuter localement des modèles de langage.
+
+Llama 3.2 permet de générer les réponses du chatbot.
+
+EmbeddingGemma permet de vectoriser les documents et les questions.
+
+ChromaDB permet de stocker les embeddings.
+
+Le RAG permet de générer des réponses à partir des documents.
