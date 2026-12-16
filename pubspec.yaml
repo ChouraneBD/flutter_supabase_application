@@ -13,9 +13,13 @@ dependencies:
   firebase_core: ^5.1.0
   flutter:
     sdk: flutter
+  flutter_map: ^8.4.0
   fluttertoast: ^10.0.3
-  http: ^1.6.0
+  geolocator: ^14.0.1
+  http: ^1.7.0
+  latlong2: ^0.10.1
   supabase_flutter: ^2.18.3
+  url_launcher: ^6.3.3
 
 dev_dependencies:
   flutter_test:

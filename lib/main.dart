@@ -3,6 +3,7 @@ import 'package:flutter_smart_application/screens/home.page.dart';
 import 'package:flutter_smart_application/screens/ai_chat.page.dart';
 import 'package:flutter_smart_application/screens/login.page.dart';
 import 'package:flutter_smart_application/screens/register.page.dart';
+import 'package:flutter_smart_application/screens/smart_geo_assist_page.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 Future<void> main() async {
@@ -11,6 +12,7 @@ Future<void> main() async {
   await Supabase.initialize(
     url: 'https://hzhfcizsxiyhdyowfszn.supabase.co',
     publishableKey: 'sb_publishable_3iJSC7I8Mi3fJs04J8fS6g_ULTJVP_8',
+
   );
 
   runApp(MyApp());
@@ -33,6 +35,8 @@ class MyApp extends StatelessWidget {
         '/login': (context) => LoginPage(),
 
         '/register': (context) => RegisterPage(),
+        '/smart-geo-assist': (context) => SmartGeoAssistPage(),
+
 
         '/home': (context) =>
             _supabase.auth.currentSession != null ? HomePage() : LoginPage(),

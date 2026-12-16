@@ -84,6 +84,17 @@ class HomePage extends StatelessWidget {
               },
             ),
             Divider(height: 15, color: Colors.purpleAccent),
+            ListTile(
+              leading: Icon(
+                Icons.map_sharp,
+                color: const Color.fromARGB(255, 175, 152, 76),
+              ),
+              title: Text("Smart Geo Assistant"),
+              onTap: () {
+                Navigator.pushNamed(context, '/smart-geo-assist');
+              },
+            ),
+            Divider(height: 15, color: Colors.purpleAccent),
 
             ListTile(
               leading: Icon(
