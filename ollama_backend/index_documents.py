@@ -1,10 +1,13 @@
 from pathlib import Path
 import re
+import os
 import httpx
 import chromadb
 from pypdf import PdfReader
 
 BASE_DIR = Path(__file__).resolve().parent
+OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
+EMBED_MODEL = os.getenv("OLLAMA_EMBED_MODEL", "embeddinggemma").strip()
 client = chromadb.PersistentClient(
     path=str(BASE_DIR / "chroma_data")
 )
@@ -15,8 +18,8 @@ collection = client.get_or_create_collection(
 
 def embedding(text):
     response = httpx.post(
-        "http://localhost:11434/api/embed",
-        json={"model": "embeddinggemma", "input": text},
+        f"{OLLAMA_BASE_URL}/api/embed",
+        json={"model": EMBED_MODEL, "input": text},
         timeout=300,
         trust_env=False
     )

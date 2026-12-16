@@ -63,30 +63,24 @@ app.add_middleware(
 
 
 # ==========================================
-# 2. CONFIGURATION OPENROUTER (ET OLLAMA OPTIONNEL)
+# 2. CONFIGURATION OLLAMA LOCAL
 # ==========================================
 
-OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "").strip()
+OLLAMA_BASE_URL = os.getenv(
+    "OLLAMA_BASE_URL",
+    "http://127.0.0.1:11434",
+).rstrip("/")
 
-OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+MODEL_NAME = os.getenv("OLLAMA_MODEL", "qwen3-vl:2b").strip()
 
-OPENROUTER_CHAT_URL = f"{OPENROUTER_BASE_URL}/chat/completions"
+VISION_MODEL = os.getenv("OLLAMA_VISION_MODEL", MODEL_NAME).strip()
 
-OPENROUTER_EMBED_URL = f"{OPENROUTER_BASE_URL}/embeddings"
+EMBED_MODEL = os.getenv("OLLAMA_EMBED_MODEL", "embeddinggemma").strip()
 
-MODEL_NAME = os.getenv("OPENROUTER_MODEL", "openai/gpt-4o-mini").strip()
+OLLAMA_CHAT_URL = f"{OLLAMA_BASE_URL}/api/chat"
 
-VISION_MODEL = os.getenv("OPENROUTER_VISION_MODEL", "openai/gpt-4o-mini").strip()
-
-EMBED_PROVIDER = os.getenv("EMBED_PROVIDER", "openrouter").strip().lower()
-
-EMBED_MODEL = (
-    os.getenv("OPENROUTER_EMBED_MODEL", "openai/text-embedding-3-small").strip()
-    if EMBED_PROVIDER == "openrouter"
-    else os.getenv("OLLAMA_EMBED_MODEL", "embeddinggemma").strip()
-)
-
-OLLAMA_EMBED_URL = "http://127.0.0.1:11434/api/embed"
+OLLAMA_EMBED_URL = f"{OLLAMA_BASE_URL}/api/embed"
+OLLAMA_KEEP_ALIVE = os.getenv("OLLAMA_KEEP_ALIVE", "5m").strip()
 
 MAX_FILE_SIZE = 50 * 1024 * 1024
 
@@ -112,11 +106,7 @@ db = chromadb.PersistentClient(
     path=str(BASE_DIR / "chroma_data")
 )
 
-COLLECTION_NAME = (
-    "smart_documents_openrouter"
-    if EMBED_PROVIDER == "openrouter"
-    else "smart_documents"
-)
+COLLECTION_NAME = "smart_documents"
 
 collection = db.get_or_create_collection(
     name=COLLECTION_NAME
@@ -138,28 +128,13 @@ class ChatRequest(BaseModel):
     page: int | None = None
 
     # auto : descriptions vérifiées si disponibles, sinon image.
-    # image : Qwen uniquement ; description : descriptions vérifiées uniquement.
+    # image : modèle vision local uniquement ; description : descriptions vérifiées uniquement.
     visual_mode: Literal["auto", "image", "description"] = "auto"
 
 
 # ==========================================
-# 5. HELPERS OPENROUTER & VECTORISATION
+# 5. HELPERS OLLAMA & VECTORISATION
 # ==========================================
-
-def openrouter_headers():
-    api_key = os.getenv("OPENROUTER_API_KEY", OPENROUTER_API_KEY).strip()
-    if not api_key:
-        raise ValueError(
-            "OPENROUTER_API_KEY manquante. Ajoutez-la dans ollama_backend/.env "
-            "ou dans les variables d'environnement."
-        )
-    return {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-        "HTTP-Referer": "http://localhost:8080",
-        "X-Title": "Chatbot EMSI",
-    }
-
 
 def parse_json_response(raw: str) -> dict:
     """Parse JSON returned by an LLM, stripping optional markdown code fences."""
@@ -176,93 +151,52 @@ def parse_json_response(raw: str) -> dict:
         return json.loads(match.group(0))
 
 
-def call_openrouter_chat(model: str, messages: list[dict], max_tokens: int = 350) -> str:
-    """Send a chat/vision completion request to OpenRouter and return the assistant text."""
-    headers = openrouter_headers()
-
-    def _post_with_model(target_model: str):
-        payload = {
-            "model": target_model,
+def call_ollama_chat(model: str, messages: list[dict], max_tokens: int = 350) -> str:
+    """Send a local Ollama chat request and return the assistant text."""
+    response = httpx.post(
+        OLLAMA_CHAT_URL,
+        json={
+            "model": model,
             "messages": messages,
-            "temperature": 0,
-            "max_tokens": max_tokens,
-            "response_format": {"type": "json_object"},
-        }
-        resp = httpx.post(
-            OPENROUTER_CHAT_URL,
-            headers=headers,
-            json=payload,
-            timeout=120,
-        )
-        # Some free/open models on OpenRouter reject response_format=json_object.
-        if resp.status_code == 400 and "response_format" in resp.text.lower():
-            payload.pop("response_format", None)
-            resp = httpx.post(
-                OPENROUTER_CHAT_URL,
-                headers=headers,
-                json=payload,
-                timeout=120,
-            )
-        return resp
-
-    response = _post_with_model(model)
-
-    # If paid credits/in-flight budget are exhausted (402), fall back to OpenRouter's free router.
-    if response.status_code == 402 and model != "openrouter/free":
-        print(f"HTTP 402 sur {model}, bascule vers openrouter/free...", flush=True)
-        response = _post_with_model("openrouter/free")
-
-    if response.status_code >= 400:
-        raise httpx.HTTPStatusError(
-            f"OpenRouter HTTP {response.status_code} : {response.text}",
-            request=response.request,
-            response=response,
-        )
-
-    data = response.json()
-    content = data["choices"][0]["message"]["content"]
-    if isinstance(content, list):
-        content = "".join(
-            part.get("text", "") for part in content if isinstance(part, dict)
-        )
-    return str(content)
+            "stream": False,
+            "format": "json",
+            "think": False,
+            "keep_alive": OLLAMA_KEEP_ALIVE,
+            "options": {
+                "temperature": 0,
+                "num_predict": max_tokens,
+                "num_ctx": 4096,
+            },
+        },
+        timeout=300,
+        trust_env=False,
+    )
+    response.raise_for_status()
+    return response.json()["message"]["content"]
 
 
 def embed_texts(texts: list[str]) -> list[list[float]]:
-    """Compute embeddings in batches via OpenRouter (or local Ollama if configured)."""
+    """Compute embeddings in batches via local Ollama."""
     if not texts:
         return []
 
     vectors = []
-    batch_size = 64
+    batch_size = 16
 
     for start in range(0, len(texts), batch_size):
         batch = texts[start:start + batch_size]
-
-        if EMBED_PROVIDER == "ollama":
-            response = httpx.post(
-                OLLAMA_EMBED_URL,
-                json={"model": EMBED_MODEL, "input": batch},
-                timeout=300,
-                trust_env=False,
-            )
-            response.raise_for_status()
-            vectors.extend(response.json()["embeddings"])
-        else:
-            response = httpx.post(
-                OPENROUTER_EMBED_URL,
-                headers=openrouter_headers(),
-                json={"model": EMBED_MODEL, "input": batch},
-                timeout=120,
-            )
-            if response.status_code >= 400:
-                raise httpx.HTTPStatusError(
-                    f"OpenRouter Embeddings HTTP {response.status_code} : {response.text}",
-                    request=response.request,
-                    response=response,
-                )
-            items = sorted(response.json()["data"], key=lambda item: item["index"])
-            vectors.extend(item["embedding"] for item in items)
+        response = httpx.post(
+            OLLAMA_EMBED_URL,
+            json={
+                "model": EMBED_MODEL,
+                "input": batch,
+                "keep_alive": OLLAMA_KEEP_ALIVE,
+            },
+            timeout=300,
+            trust_env=False,
+        )
+        response.raise_for_status()
+        vectors.extend(response.json()["embeddings"])
 
     return vectors
 
@@ -326,7 +260,7 @@ def extract_tables(page):
 
 
 # ==========================================
-# 8. ANALYSE VISUELLE AVEC QWEN
+# 8. ANALYSE VISUELLE AVEC OLLAMA
 # ==========================================
 
 # Descriptions humaines du contenu visuel de la brochure fournie.
@@ -377,20 +311,13 @@ def is_emsi_brochure(pdf_path):
 
 
 def ask_visual_model(model, prompt, image_base64=None):
+    message = {"role": "user", "content": prompt}
     if image_base64 is not None:
-        content = [
-            {"type": "text", "text": prompt},
-            {
-                "type": "image_url",
-                "image_url": {"url": f"data:image/png;base64,{image_base64}"},
-            },
-        ]
-    else:
-        content = prompt
+        message["images"] = [image_base64]
 
-    raw = call_openrouter_chat(
+    raw = call_ollama_chat(
         model,
-        [{"role": "user", "content": content}],
+        [message],
         max_tokens=350,
     )
     print(f"REPONSE {model} : {raw}", flush=True)
@@ -485,14 +412,11 @@ Question : {question}
 def home():
 
     return {
-        "message": "FastAPI RAG EMSI (OpenRouter) fonctionne !",
+        "message": "FastAPI RAG EMSI (Ollama local) fonctionne !",
         "model": MODEL_NAME,
-        "embedding_provider": EMBED_PROVIDER,
         "embedding_model": EMBED_MODEL,
         "vision_model": VISION_MODEL,
-        "api_key_configured": bool(
-            os.getenv("OPENROUTER_API_KEY", OPENROUTER_API_KEY).strip()
-        ),
+        "ollama_url": OLLAMA_BASE_URL,
         "documents_indexes": collection.count(),
     }
 
@@ -698,7 +622,7 @@ def upload_document(file: UploadFile = File(...)):
 
         raise HTTPException(
             status_code=502,
-            detail=f"Erreur OpenRouter : {str(e)}"
+            detail=f"Erreur Ollama : {str(e)}"
         )
 
     except Exception as e:
@@ -874,7 +798,7 @@ def answer_visual(question, metadatas, requested_page=None, mode="auto"):
             errors.append(str(exc))
             print(f"ERREUR DESCRIPTION : {exc}", flush=True)
 
-    # 2. Si aucune description ne répond, analyse réelle des images par le modèle vision.
+    # 2. Si aucune description ne répond, analyse réelle des images par le modèle vision local.
     if not answers and mode != "description":
         attempted = set()
         for pdf_path, num, source in candidates.values():
@@ -1066,10 +990,10 @@ Retourne uniquement un objet JSON de cette forme :
 }}
 """
 
-        # 7. Envoyer le prompt via OpenRouter
+        # 7. Envoyer le prompt via Ollama
         print(f"ENVOI DU CONTEXTE A {MODEL_NAME}", flush=True)
 
-        raw_content = call_openrouter_chat(
+        raw_content = call_ollama_chat(
             MODEL_NAME,
             [{"role": "user", "content": prompt}],
             max_tokens=350,
@@ -1140,7 +1064,7 @@ Retourne uniquement un objet JSON de cette forme :
 
         raise HTTPException(
             status_code=502,
-            detail=f"Erreur OpenRouter : {str(e)}"
+            detail=f"Erreur Ollama : {str(e)}"
         )
 
     except (KeyError, ValueError, TypeError) as e:
