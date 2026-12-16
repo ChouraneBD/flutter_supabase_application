@@ -52,3 +52,4 @@ app.*.map.json
 ollama_backend/.env
 .venv/
 ollama_backend/.venv/
+ollama_backend/uploads/
